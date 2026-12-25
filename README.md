@@ -1,4 +1,4 @@
-# Hebogo
+# uchugo
 
 ## OGS からの棋譜収集
 
