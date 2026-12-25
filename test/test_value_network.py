@@ -36,7 +36,7 @@ class ValueNetworkTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             ValueNetwork(board_size=0)
         model = ValueNetwork(board_size=9)
-        for shape in ((3, 9, 9), (1, 2, 9, 9), (1, 3, 13, 13)):
+        for shape in ((3, 9, 9), (1, 4, 9, 9), (1, 3, 13, 13)):
             with self.subTest(shape=shape):
                 with self.assertRaises(ValueError):
                     model(torch.zeros(shape))

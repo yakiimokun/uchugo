@@ -26,7 +26,7 @@ class FixedTrainingSplitTest(unittest.TestCase):
 
     def _game(self, name, coordinate="h", size=9):
         path = self.root / name
-        path.write_text(f"(;GM[1]SZ[{size}]RE[B+R];B[{coordinate}a];W[])", encoding="utf-8")
+        path.write_text(f"(;GM[1]SZ[{size}]KM[6.5]RE[B+R];B[{coordinate}a];W[])", encoding="utf-8")
 
     def test_initial_split_matches_previous_algorithm_and_additions_are_training(self):
         """従来と同じ初回分割を保存し、追加後も検証の内容と順序を保つ。"""

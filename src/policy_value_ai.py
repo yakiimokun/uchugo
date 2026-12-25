@@ -116,7 +116,7 @@ class PolicyValueAI:
         value_model=None,
         top_k: int = 5,
         policy_weight: float = 1.0,
-        value_weight: float = 0.001,
+        value_weight: float = 1.0,
     ):
         self.policy_ai = PolicyAI(policy_model)
         self.value_model = value_model
@@ -136,7 +136,20 @@ class PolicyValueAI:
         self.last_analysis = None
 
     def get_move(self, board: Board, color: int, previous_board=None, history=None):
-        """着手を (x, y) で返す。パスは None。"""
+        """着手後の盤面のValue評価から着手を選択する。
+
+        Args:
+            board: 現在の盤面。
+            color: 現在の手番。
+            previous_board: 劫判定用の直前盤面。
+            history: 超劫判定用の盤面履歴。
+
+        Returns:
+            着手座標 (x, y)。パスの場合はNone。
+
+        Raises:
+            ValueError: 入力やモデル出力が不正な場合。
+        """
         self.last_analysis = None
         if self.value_model is None:
             return self.policy_ai.get_move(board, color, previous_board, history)

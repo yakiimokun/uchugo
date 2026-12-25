@@ -13,7 +13,17 @@ from .training_split import fixed_game_split
 
 @dataclass(frozen=True)
 class ValueDataSplit:
-    """棋譜を跨がない学習・検証データと、使用した棋譜の一覧。"""
+    """棋譜を跨がない学習・検証データ。
+
+    Attributes:
+        train_boards: 手番視点の訓練盤面。
+        train_values: 訓練盤面の勝敗ラベル。
+        validation_boards: 手番視点の検証盤面。
+        validation_values: 検証盤面の勝敗ラベル。
+        train_files: 訓練棋譜の相対パス。
+        validation_files: 検証棋譜の相対パス。
+        skipped_files: 除外した棋譜のパスと理由。
+    """
 
     train_boards: np.ndarray
     train_values: np.ndarray
@@ -55,6 +65,8 @@ def load_value_splits(
 
     Returns:
         訓練・検証局面と教師ラベル、使用棋譜・除外棋譜の一覧。
+        KMのない棋譜も使用する。既存検証棋譜の
+        除外は内容が保存時と一致する場合だけ許可し、割り当てを維持する。
 
     Raises:
         ValueError: 引数・分割履歴が不正、棋譜不足、検証棋譜の欠落・変更。
@@ -85,12 +97,14 @@ def load_value_splits(
             games.append((relative_path, samples))
 
     if not games:
-        raise ValueError(f"{board_size} 路の有効な SGF 棋譜がありません: {input_dir}")
+        reasons = "; ".join(f"{item['file']}: {item['reason']}" for item in skipped)
+        raise ValueError(f"{board_size} 路の有効な SGF 棋譜がありません: {input_dir}。{reasons}")
     if validation_fraction > 0 and len(games) < 2:
         raise ValueError("検証データを分けるには有効な棋譜が 2 件以上必要です")
 
     train_games, validation_games = fixed_game_split(
-        games, input_dir, board_size, validation_fraction, seed
+        games, input_dir, board_size, validation_fraction, seed,
+        excluded_files={item["file"]: item["reason"] for item in skipped},
     )
     train_boards, train_values = _arrays(train_games, board_size)
     validation_boards, validation_values = _arrays(validation_games, board_size)

@@ -17,7 +17,7 @@ class EarlyStoppingTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for name, move in (("one", "aa"), ("two", "cc")):
-                (root / f"{name}.sgf").write_text(f"(;GM[1]SZ[9]RE[B+R];B[{move}];W[bb])")
+                (root / f"{name}.sgf").write_text(f"(;GM[1]SZ[9]KM[6.5]RE[B+R];B[{move}];W[bb])")
             args = ["--input", str(root), "--output", str(root / "model.pt"),
                     "--board-size", "9", "--epochs", str(len(losses)), "--device", "cpu"]
             if patience is not None:

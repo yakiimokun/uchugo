@@ -14,7 +14,7 @@ class ValueTrainingDataTest(unittest.TestCase):
         path = Path(root) / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(
-            f"(;GM[1]SZ[{size}]RE[{result}];B[aa];W[ba];B[])\n",
+            f"(;GM[1]SZ[{size}]KM[6.5]RE[{result}];B[aa];W[ba];B[])\n",
             encoding="utf-8",
         )
         return path

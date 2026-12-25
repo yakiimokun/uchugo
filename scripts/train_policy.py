@@ -26,6 +26,14 @@ def _positive_int(value: str) -> int:
     return number
 
 
+def _nonnegative_int(value: str) -> int:
+    """早期終了の待機エポック数を検証し、0で無効化できるようにする。"""
+    number = int(value)
+    if number < 0:
+        raise argparse.ArgumentTypeError("0以上の整数を指定してください")
+    return number
+
+
 def _positive_float(value: str) -> float:
     number = float(value)
     if not np.isfinite(number) or number <= 0:
@@ -48,6 +56,8 @@ def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--board-size", type=int, choices=(9, 13, 19), default=19)
     parser.add_argument("--output", type=Path, default=None)
     parser.add_argument("--epochs", type=_positive_int, default=20)
+    parser.add_argument("--patience", type=_nonnegative_int, default=5,
+                        help="検証lossが連続で改善しない場合の終了エポック数（既定5、0で無効）")
     parser.add_argument("--batch-size", type=_positive_int, default=32)
     parser.add_argument("--learning-rate", type=_positive_float, default=1e-3)
     parser.add_argument("--validation-fraction", type=_validation_fraction, default=0.2)
@@ -239,6 +249,8 @@ def main(argv: list[str] | None = None) -> int:
             else None
         )
         best_loss = float("inf")
+        best_epoch = 0
+        stale_epochs = 0
         output.parent.mkdir(parents=True, exist_ok=True)
         for epoch in range(1, args.epochs + 1):
             train_loss, train_accuracy = _epoch(model, train_loader, device, optimizer)
@@ -254,13 +266,24 @@ def main(argv: list[str] | None = None) -> int:
                     f", validation loss={validation_loss:.4f}, "
                     f"top-1={validation_accuracy:.3f}"
                 )
+                if not np.isfinite(validation_loss):
+                    raise ValueError("検証lossが有限値ではありません。保存済みの最良モデルは維持されます")
                 should_save = validation_loss < best_loss
-                best_loss = min(best_loss, validation_loss)
+                if should_save:
+                    best_loss = validation_loss
+                    best_epoch = epoch
+                    stale_epochs = 0
+                else:
+                    stale_epochs += 1
             else:
                 should_save = True
             print(report)
             if should_save:
                 torch.save(model.state_dict(), output)
+            if validation_loader is not None and args.patience and stale_epochs >= args.patience:
+                print(f"早期終了: 検証lossが{stale_epochs}エポック連続で改善しませんでした。"
+                      f"最良: epoch {best_epoch}, validation loss={best_loss:.4f}")
+                break
         print(f"保存: {output} ({device})")
         return 0
     except (OSError, ValueError) as error:

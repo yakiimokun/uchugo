@@ -18,6 +18,7 @@ def fixed_game_split(
     board_size: int,
     validation_fraction: float,
     seed: int,
+    excluded_files: dict[str, str] | None = None,
 ) -> tuple[list[tuple[str, list[DatasetSample]]], list[tuple[str, list[DatasetSample]]]]:
     """初回の検証棋譜を固定し、その後の追加棋譜を訓練用へ割り当てる。
 
@@ -28,6 +29,8 @@ def fixed_game_split(
         validation_fraction: 初回の検証割合。0 は保存せず検証を無効にする。
             検証割り当ての保存後は0に変更できない。
         seed: 初回の分割用乱数シード。既存の割り当てには影響しない。
+        excluded_files: 利用条件を満たさない棋譜の相対パスと理由。既存検証棋譜は
+            内容の一致を確認して除外するが、保存済みの割り当ては維持する。
 
     Returns:
         訓練棋譜と検証棋譜のリスト。検証順序も初回のまま維持する。
@@ -44,12 +47,12 @@ def fixed_game_split(
         raise ValueError(f"分割処理中かロックが残っています: {lock}") from error
     try:
         os.close(descriptor)
-        return _split(games, input_dir, board_size, validation_fraction, seed, path)
+        return _split(games, input_dir, board_size, validation_fraction, seed, path, excluded_files or {})
     finally:
         lock.unlink(missing_ok=True)
 
 
-def _split(games, input_dir, board_size, fraction, seed, path):
+def _split(games, input_dir, board_size, fraction, seed, path, excluded_files):
     """保存済み検証棋譜の内容を照合し、更新を一時ファイル経由で保存する。"""
     current = dict(games)
     if path.exists():
@@ -75,7 +78,7 @@ def _split(games, input_dir, board_size, fraction, seed, path):
             raise ValueError("検証割り当てが保存済みのため --validation-fraction 0 は使えません")
         for item in validation:
             name = item["file"]
-            if name not in current:
+            if name not in current and name not in excluded_files:
                 raise ValueError(f"固定した検証棋譜がないか、読み込めません: {name}")
             if hashlib.sha256((input_dir / name).read_bytes()).hexdigest() != item["sha256"]:
                 raise ValueError(f"固定した検証棋譜の内容が変更されています: {name}")
@@ -108,6 +111,10 @@ def _split(games, input_dir, board_size, fraction, seed, path):
     train = [(name, current[name]) for name in train_names if name in current]
     if not train:
         raise ValueError("固定した分割に訓練用棋譜がありません")
+    validation_games = [(name, current[name]) for name in validation_names if name in current]
+    if not validation_games:
+        reasons = "; ".join(f"{name}: {excluded_files.get(name, '読み込み不能')}" for name in validation_names)
+        raise ValueError(f"固定した検証棋譜に利用可能な棋譜がありません: {reasons}")
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=input_dir, delete=False) as stream:
@@ -118,4 +125,4 @@ def _split(games, input_dir, board_size, fraction, seed, path):
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
-    return train, [(name, current[name]) for name in validation_names]
+    return train, validation_games

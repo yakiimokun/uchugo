@@ -30,11 +30,19 @@ class SGFNode:
 
 @dataclass(frozen=True)
 class DatasetSample:
-    """1局面分の入力盤面、正解手、手番視点の勝敗。"""
+    """1局面分の教師データ。
+
+    Attributes:
+        board: 手番の石を+1とした盤面。
+        move: 正解手のインデックス。
+        value: 手番視点の勝敗。
+        perspective_komi: 手番側が受け取るコミ。KM省略を許可した読み込みでは0。
+    """
 
     board: np.ndarray
     move: int
     value: int
+    perspective_komi: float = 0.0
 
 
 class _SGFParser:
@@ -236,8 +244,20 @@ def _winner(result: Optional[str]) -> int:
     raise SGFError(f"勝敗を判定できません: RE[{result or ''}]")
 
 
-def samples_from_sgf(path: Path) -> tuple[int, list[DatasetSample]]:
-    """1つの SGF の本譜から、手番視点の学習サンプルを生成する。"""
+def samples_from_sgf(path: Path, *, require_komi: bool = False) -> tuple[int, list[DatasetSample]]:
+    """1つのSGFの本譜から手番視点の学習サンプルを生成する。
+
+    Args:
+        path: 入力するSGFファイル。
+        require_komi: TrueならKM省略を拒否する。Falseでは省略時のコミを0とする。
+
+    Returns:
+        盤面サイズと手番視点の盤面・勝敗・コミを含むサンプル。
+
+    Raises:
+        SGFError: SGFが不正、または必須のコミが欠落・不正な場合。
+        OSError: ファイルを読み込めない場合。
+    """
     trees = _SGFParser(_decode_sgf(path)).parse_collection()
     if len(trees) != 1:
         raise SGFError("1ファイルに複数の棋譜が含まれています")
@@ -252,6 +272,16 @@ def samples_from_sgf(path: Path) -> tuple[int, list[DatasetSample]]:
         raise SGFError("SZ は整数で指定してください") from error
     if board_size not in SUPPORTED_BOARD_SIZES:
         raise SGFError(f"未対応の盤面サイズです: {board_size}")
+
+    komi_text = _single_property(root, "KM")
+    if require_komi and komi_text is None:
+        raise SGFError("Value学習にはコミ KM が必要です")
+    try:
+        komi = float(komi_text) if komi_text is not None else 0.0
+    except ValueError as error:
+        raise SGFError("KM は有限数で指定してください") from error
+    if not np.isfinite(komi) or abs(komi) > np.finfo(np.float32).max:
+        raise SGFError("KM はfloat32で表現可能な有限数で指定してください")
 
     winner = _winner(_single_property(root, "RE"))
     board = [[EMPTY] * board_size for _ in range(board_size)]
@@ -285,6 +315,7 @@ def samples_from_sgf(path: Path) -> tuple[int, list[DatasetSample]]:
                 board=np.asarray(board, dtype=np.int8) * color,
                 move=action,
                 value=value,
+                perspective_komi=-color * komi,
             )
         )
 

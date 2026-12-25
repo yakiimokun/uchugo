@@ -1,5 +1,6 @@
 """Policy Network を使う、プロセス不要の GTP 互換エンジン。"""
 
+import math
 import pickle
 import sys
 
@@ -26,6 +27,21 @@ class PolicyGTPEngine:
         value_model_path=None, value_model=None,
         policy_weight=None, value_weight=None,
     ):
+        """学習済みモデルと初期コミから対局エンジンを生成する。
+
+        Args:
+            board_size: モデルと一致する盤面サイズ。
+            komi: 白に与える有限のコミ。
+            model_path: Policyの重みファイル。modelと同時指定しない。
+            model: 読み込み済みのPolicyモデル。
+            value_model_path: 3面入力のValue重みファイル。
+            value_model: 読み込み済みのValueモデル。value_model_pathと同時指定しない。
+            policy_weight: Policyの評価係数。Noneなら既定値を使う。
+            value_weight: Valueの評価係数。Noneなら既定値を使う。
+
+        Raises:
+            ValueError: 設定が不正、サイズ不一致、または重みを読み込めない場合。
+        """
         if not 2 <= board_size <= len(_COLUMNS):
             raise ValueError("unacceptable board size")
         if model is not None and model_path is not None:
@@ -66,6 +82,8 @@ class PolicyGTPEngine:
             self.ai = PolicyAI(model)
         self.board_size = board_size
         self.komi_value = float(komi)
+        if not math.isfinite(self.komi_value):
+            raise ValueError("komi must be finite")
         self.clear_board()
 
     def clear_board(self):
@@ -91,7 +109,14 @@ class PolicyGTPEngine:
         self.history.append([row[:] for row in self.board])
 
     def send_command(self, command):
-        """成功時は応答本文、失敗時は None を返す。"""
+        """GTPコマンドを処理し、コミ変更を得点計算に反映する。
+
+        Args:
+            command: コマンド名と引数を含むGTP文字列。
+
+        Returns:
+            成功時は応答本文。未対応コマンドや不正な引数などの失敗時はNone。
+        """
         parts = command.strip().split()
         if not parts:
             return None
@@ -117,7 +142,10 @@ class PolicyGTPEngine:
                 self.clear_board()
                 return ""
             if name == "komi":
-                self.komi_value = float(args[0])
+                komi = float(args[0])
+                if not math.isfinite(komi):
+                    raise ValueError("komi must be finite")
+                self.komi_value = komi
                 return ""
             if name == "play":
                 self._play(color_to_int(args[0]), vertex_to_point(args[1], self.board_size))
