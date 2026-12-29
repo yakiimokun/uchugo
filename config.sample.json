@@ -1,5 +1,8 @@
 {
     "ogs_origin": "https://online-go.com",
+    "inference_device": "cpu",
+    "mcts_simulations": 64,
+    "mcts_c_puct": 1.5,
     "katago": {
         "binary_path": "/path/to/katago",
         "model_path": "/path/to/model.bin.gz",

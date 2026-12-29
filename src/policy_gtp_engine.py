@@ -6,6 +6,7 @@ import sys
 
 import torch
 
+from .mcts import MCTS
 from .policy_ai import PolicyAI
 from .policy_network import PolicyNetwork
 from .policy_value_ai import PolicyValueAI
@@ -25,7 +26,7 @@ class PolicyGTPEngine:
     def __init__(
         self, board_size=19, komi=6.5, model_path=None, model=None,
         value_model_path=None, value_model=None,
-        policy_weight=None, value_weight=None,
+        policy_weight=None, value_weight=None, simulations=None, c_puct=1.5, device="cpu",
     ):
         """学習済みモデルと初期コミから対局エンジンを生成する。
 
@@ -38,10 +39,17 @@ class PolicyGTPEngine:
             value_model: 読み込み済みのValueモデル。value_model_pathと同時指定しない。
             policy_weight: Policyの評価係数。Noneなら既定値を使う。
             value_weight: Valueの評価係数。Noneなら既定値を使う。
+            simulations: MCTSの探索回数。Noneなら従来の選択方式を使う。
+            c_puct: MCTSの探索係数。
+            device: 両ネットの推論先。cpu または mps。
 
         Raises:
             ValueError: 設定が不正、サイズ不一致、または重みを読み込めない場合。
         """
+        if device not in ("cpu", "mps"):
+            raise ValueError("device must be cpu or mps")
+        if device == "mps" and not torch.backends.mps.is_available():
+            raise ValueError("MPS is not available on this system")
         if not 2 <= board_size <= len(_COLUMNS):
             raise ValueError("unacceptable board size")
         if model is not None and model_path is not None:
@@ -51,7 +59,7 @@ class PolicyGTPEngine:
                 raise ValueError("a trained policy model or model_path is required")
             model = PolicyNetwork(board_size=board_size)
             try:
-                state_dict = torch.load(model_path, map_location="mps", weights_only=True)
+                state_dict = torch.load(model_path, map_location="cpu", weights_only=True)
                 model.load_state_dict(state_dict)
             except (OSError, RuntimeError, ValueError, TypeError, pickle.UnpicklingError) as error:
                 raise ValueError(f"cannot load policy model: {error}") from error
@@ -70,8 +78,14 @@ class PolicyGTPEngine:
             raise ValueError("board size does not match value model")
         if value_model is None and (policy_weight is not None or value_weight is not None):
             raise ValueError("policy/value weights require a value model")
-        self.policy_model = model
+        self.policy_model = model.to(device)
         if value_model is not None:
+            value_model.to(device)
+        if simulations is not None:
+            if policy_weight is not None or value_weight is not None:
+                raise ValueError("MCTS does not use policy/value weights")
+            self.ai = MCTS(model, value_model, simulations, c_puct)
+        elif value_model is not None:
             weights = {}
             if policy_weight is not None:
                 weights["policy_weight"] = policy_weight
@@ -125,9 +139,11 @@ class PolicyGTPEngine:
             if name == "protocol_version":
                 return "2"
             if name == "name":
+                if isinstance(self.ai, MCTS):
+                    return "uchugo MCTS AI"
                 return (
-                    "Hebogo PolicyValue AI"
-                    if isinstance(self.ai, PolicyValueAI) else "Hebogo Policy AI"
+                    "uchugo PolicyValue AI"
+                    if isinstance(self.ai, PolicyValueAI) else "uchugo Policy AI"
                 )
             if name == "version":
                 return "1.0"
@@ -153,8 +169,12 @@ class PolicyGTPEngine:
             if name == "genmove":
                 color = color_to_int(args[0])
                 previous = self.history[-2] if len(self.history) >= 2 else None
+                options = {}
+                if isinstance(self.ai, MCTS):
+                    options = dict(komi=self.komi_value, black_captures=self.black_captures,
+                                   white_captures=self.white_captures)
                 move = self.ai.get_move(
-                    self.board, color, previous_board=previous, history=self.history[:-1]
+                    self.board, color, previous_board=previous, history=self.history[:-1], **options
                 )
                 self._play(color, move)
                 return "pass" if move is None else point_to_vertex(move, self.board_size)

@@ -22,7 +22,7 @@ from .sgf_dataset import SGFError, samples_from_sgf
 
 
 OGS_ORIGIN = "https://online-go.com"
-USER_AGENT = "HebogoSGFCrawler/1.0"
+USER_AGENT = "uchugoSGFCrawler/1.0"
 MAX_RESPONSE_BYTES = 8 * 1024 * 1024
 
 

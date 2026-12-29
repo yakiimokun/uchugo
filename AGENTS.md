@@ -4,7 +4,7 @@
 
 ## プロジェクト概要
 
-Hebogo は、Python の Tkinter で実装された囲碁 GUI アプリケーションです。対局エンジンには KataGo を GTP（Go Text Protocol）経由で使用します。
+uchugo は、Python の Tkinter で実装された囲碁 GUI アプリケーションです。対局エンジンには KataGo を GTP（Go Text Protocol）経由で使用します。
 
 - エントリーポイント: `main.py`
 - GUI 本体: `src/go_game_app.py`

@@ -33,7 +33,7 @@ def value_model_path_for_size(config, board_size):
 
 def main():
     root = Tk()
-    root.title("Hebogo")
+    root.title("uchugo")
     root.geometry("1x1")  # 最小サイズに設定
     root.update()  # ウィンドウを更新して位置を計算可能にする
     
@@ -46,9 +46,10 @@ def main():
     # 外部モデルを使うAIが選択された場合だけ設定を読む。
     player_types = (settings.result["black_type"], settings.result["white_type"])
     katago_client = None
-    policy_engine = None
+    model_players = set(player_types) & {"PolicyValue AI", "MCTS AI"}
+    model_engines = {}
     config = {}
-    if "KataGo" in player_types or "PolicyValue AI" in player_types:
+    if "KataGo" in player_types or model_players:
         try:
             with open("config.json", "r") as f:
                 config = json.load(f)
@@ -102,36 +103,36 @@ def main():
             root.destroy()
             return
 
-    if "PolicyValue AI" in player_types:
+    if model_players:
         try:
             policy_model_path = policy_model_path_for_size(config, settings.result["board_size"])
             value_model_path = value_model_path_for_size(config, settings.result["board_size"])
         except ValueError as error:
-            messagebox.showerror("PolicyValue AI Error", str(error))
+            messagebox.showerror("AI Error", str(error))
             if katago_client:
                 katago_client.close()
             root.destroy()
             return
         if not isinstance(policy_model_path, str) or not policy_model_path.strip():
-            messagebox.showerror("PolicyValue AI Error", "Set policy_model_paths or policy_model_path in config.json for this board size.")
+            messagebox.showerror("AI Error", "Set policy_model_paths or policy_model_path in config.json for this board size.")
             if katago_client:
                 katago_client.close()
             root.destroy()
             return
         if not os.path.isfile(policy_model_path):
-            messagebox.showerror("PolicyValue AI Error", f"Policy model file not found: {policy_model_path}")
+            messagebox.showerror("AI Error", f"Policy model file not found: {policy_model_path}")
             if katago_client:
                 katago_client.close()
             root.destroy()
             return
         if not isinstance(value_model_path, str) or not value_model_path.strip():
-            messagebox.showerror("PolicyValue AI Error", "Set value_model_paths or value_model_path in config.json for this board size.")
+            messagebox.showerror("AI Error", "Set value_model_paths or value_model_path in config.json for this board size.")
             if katago_client:
                 katago_client.close()
             root.destroy()
             return
         if not os.path.isfile(value_model_path):
-            messagebox.showerror("PolicyValue AI Error", f"Value model file not found: {value_model_path}")
+            messagebox.showerror("AI Error", f"Value model file not found: {value_model_path}")
             if katago_client:
                 katago_client.close()
             root.destroy()
@@ -140,14 +141,24 @@ def main():
             # 通常のGUI起動ではPyTorchを読み込まない。
             from src.policy_gtp_engine import PolicyGTPEngine
 
-            policy_engine = PolicyGTPEngine(
-                board_size=settings.result["board_size"],
-                komi=settings.result["komi"],
-                model_path=policy_model_path,
-                value_model_path=value_model_path,
-            )
+            for player in model_players:
+                options = {}
+                if player == "MCTS AI":
+                    options = dict(simulations=config.get("mcts_simulations", 64),
+                                   c_puct=config.get("mcts_c_puct", 1.5))
+                    if options["simulations"] is None:
+                        raise ValueError("mcts_simulations must be a positive integer")
+                if "inference_device" in config:
+                    options["device"] = config["inference_device"]
+                model_engines[player] = PolicyGTPEngine(
+                    board_size=settings.result["board_size"],
+                    komi=settings.result["komi"],
+                    model_path=policy_model_path,
+                    value_model_path=value_model_path,
+                    **options,
+                )
         except Exception as error:
-            messagebox.showerror("PolicyValue AI Error", f"Could not load PolicyValue AI models: {error}")
+            messagebox.showerror("AI Error", f"Could not initialize AI: {error}")
             if katago_client:
                 katago_client.close()
             root.destroy()
@@ -162,8 +173,8 @@ def main():
             )
         elif player_type == "KataGo":
             ai_engines[color] = katago_client
-        elif player_type == "PolicyValue AI":
-            ai_engines[color] = policy_engine
+        elif player_type in model_engines:
+            ai_engines[color] = model_engines[player_type]
 
     try:
         GoGameApp(

@@ -1,5 +1,5 @@
 """
-Hebogo - A Go game application with KataGo integration
+uchugo - A Go game application with KataGo integration
 """
 
 from .go_game_app import GoGameApp

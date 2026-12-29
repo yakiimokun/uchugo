@@ -1,5 +1,5 @@
-BIN       = hebogo
-TESTBIN   = hebogotest
+BIN       = uchugo
+TESTBIN   = uchugotest
 MOD       = TAP
 MODSRC    = test/tap.swift
 COMMONSRC = \

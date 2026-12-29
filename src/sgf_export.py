@@ -67,7 +67,7 @@ def build_diagnostic_sgf(
         raise ValueError("board_size must be between 1 and 26")
 
     root = (
-        f"(;GM[1]FF[4]CA[UTF-8]AP[Hebogo:1.0]"
+        f"(;GM[1]FF[4]CA[UTF-8]AP[uchugo:1.0]"
         f"SZ[{board_size}]KM[{komi:g}]"
         f"PB[{_escape(black_name)}]PW[{_escape(white_name)}]"
     )

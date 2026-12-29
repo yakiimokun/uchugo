@@ -43,7 +43,7 @@ class GoGameApp:
 
         # GUI設定
         self.root.geometry(f"{self.board_left + self.canvas_size + 200}x{self.canvas_size + 180}")
-        self.root.title("Hebogo")
+        self.root.title("uchugo")
         self.root.configure(bg=self.background_color)
 
         # メニュー追加

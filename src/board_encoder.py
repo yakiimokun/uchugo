@@ -5,6 +5,12 @@ import torch
 from .rules import BLACK, EMPTY, WHITE, Board, Point
 
 
+def model_device(model: torch.nn.Module) -> torch.device:
+    """重みの配置先を返す。パラメータのないテストモデルではCPUを使う。"""
+    parameter = next(model.parameters(), None)
+    return parameter.device if parameter is not None else torch.device("cpu")
+
+
 def encode_board(board: Board, color: int) -> torch.Tensor:
     """盤面を空点・手番の石・相手の石の3チャンネルへ変換する。"""
     if color not in (BLACK, WHITE):

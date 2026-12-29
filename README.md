@@ -1,5 +1,51 @@
 # uchugo
 
+## MCTS AI（PUCT）
+
+対局設定の黒・白それぞれで「MCTS AI」を選択できます。「PolicyValue AI」を相手に
+指定すると、同じ盤サイズの同じ学習済み重みで着手方法を比較できます。
+両者とも `config.json` の `policy_model_paths` と `value_model_paths` を使います。
+MCTS の既定値は1手あたり `"mcts_simulations": 64`、探索係数は
+`"mcts_c_puct": 1.5` です。前者は正の整数、後者は正の有限数を指定します。
+
+毎手新しい木を作り、全合法手とパスに Policy の確率を割り当て、PUCT で
+読む手を選びます。葉では手番側の Value を使い、親に戻るごとに符号を反転します。
+実戦では訪問回数が最多の手を選び、同数なら Policy 確率を優先します。
+連続パス時は地・アゲハマ・コミによる既存の簡易日本式計算を使います。
+死石の自動判定は含みません。3面入力の Value 自体にはコミは入りません。
+
+次の例では黒白を交代して応答時間と勝敗を測れます。パスは実際の重みに合わせてください。
+
+```bash
+python3 scripts/benchmark_policy.py --board-size 19 --games 2 \
+  --policy-model policy_19x19.pt --value-model value_19x19.pt \
+  --simulations 64 --c-puct 1.5 --opponent policyvalue
+```
+
+`--simulations` を省略すると従来の選択方式です。探索回数を増やすと
+思考時間も長くなります。同一条件での着手は決定的なので、同じ先後の反復だけでは
+棋力差を推定できません。
+
+### CPU・MPS の切り替え
+
+GUIでは `config.json` の `"inference_device": "mps"` で Policy と Value の両方を
+Apple GPU に配置します。省略時は `"cpu"` です。MPS 非対応環境で明示的に
+MPS を選ぶとエラーになります。重みは一度 CPU で読み込んでから移動します。
+木の操作・合法手判定は CPU で行います。対局ベンチマークでは
+`scripts/benchmark_policy.py` に `--device mps` または `--device cpu` を指定します。
+
+両デバイスを比較する場合はリポジトリ直下で次を実行します。
+棋譜には指定手までの着手が必要です。置き石や盤面編集には対応していません。
+設定内の相対モデルパスは設定ファイルのディレクトリを基準に解決します。
+
+```bash
+python3 -m scripts.benchmark_mcts_devices game.sgf --moves 13 21 101 181 --simulations 64 --repeats 6
+```
+
+指定手の直前で同じ履歴・アゲハマ・コミを使い、毎回新しい木を探索します。
+モデル読み込み・初回ウォームアップ・棋譜再生は計測外です。実行順を交互に変え、
+MPSの完了待ちを含む1手の中央値と、全試行で着手が一致したかを表示します。
+
 ## OGS からの棋譜収集
 
 OGS（Online-Go Server）の公開 API から、指定した対局者の完了済み棋譜を

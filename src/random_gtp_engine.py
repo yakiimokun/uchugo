@@ -79,7 +79,7 @@ class RandomGTPEngine:
         name, args = parts[0].lower(), parts[1:]
         try:
             if name == "protocol_version": return "2"
-            if name == "name": return "Hebogo Random AI"
+            if name == "name": return "uchugo Random AI"
             if name == "version": return "1.0"
             if name == "boardsize":
                 size = int(args[0])

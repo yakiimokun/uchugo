@@ -2,7 +2,7 @@
 
 import torch
 
-from .board_encoder import encode_board, point_to_index
+from .board_encoder import encode_board, model_device, point_to_index
 from .rules import BLACK, WHITE, Board, legal_moves
 
 
@@ -30,7 +30,7 @@ class PolicyAI:
 
         inputs = encode_board(board, color).unsqueeze(0)
         with torch.inference_mode():
-            logits = self.model(inputs)
+            logits = self.model(inputs.to(model_device(self.model))).cpu()
         if logits.shape != (1, size * size + 1):
             raise ValueError("policy model returned incorrect logits shape")
         scores = logits[0]

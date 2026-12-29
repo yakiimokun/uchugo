@@ -1,140 +1,154 @@
-import time
+"""学習済みの Policy と Value による PUCT 木探索。"""
+
+from dataclasses import dataclass, field
+import math
+
 import torch
-import numpy as np
-import torch.nn as nn
-import torch.nn.functional as F
-from torch.distributions import Categorical
-import random
 
-class MCTSNode:
-    """モンテカルロ木探索のノード"""
-    def __init__(self, parent=None, prior=1.0):
-        self.parent = parent
-        self.children = {}
-        self.visit_count = 0
-        self.total_value = 0
-        self.prior = prior
+from .board_encoder import encode_board, model_device, point_to_index
+from .rules import BLACK, EMPTY, Board, Point, calculate_score_japanese, play_move
 
-    @property
-    def value(self):
-        """ノードの価値を計算"""
-        if self.visit_count == 0:
-            return 0
-        return self.total_value / self.visit_count
 
-    def expand(self, action_probs):
-        """子ノードを展開"""
-        for action, prob in enumerate(action_probs):
-            if action not in self.children:
-                self.children[action] = MCTSNode(parent=self, prior=prob)
+@dataclass
+class _Node:
+    """評価値は常にこの局面で着手する側の視点で保持する。"""
 
-    def select_child(self, c_puct=1.0):
-        """UCB値を基に子ノードを選択"""
-        best_score = -float('inf')
-        best_action = None
-        best_child = None
+    prior: float = 1.0
+    visits: int = 0
+    total: float = 0.0
+    children: dict[Point | None, "_Node"] = field(default_factory=dict)
 
-        for action, child in self.children.items():
-            ucb = (
-                child.value +
-                c_puct * child.prior * np.sqrt(self.visit_count) / (1 + child.visit_count)
-            )
-            if ucb > best_score:
-                best_score = ucb
-                best_action = action
-                best_child = child
+    def select(self, c_puct):
+        scale = c_puct * math.sqrt(max(1, self.visits))
 
-        return best_action, best_child
+        def score(item):
+            child = item[1]
+            # 子の手番での平均評価を親の視点に戻す。
+            q = -child.total / child.visits if child.visits else 0.0
+            return q + scale * child.prior / (1 + child.visits)
 
-    def backpropagate(self, value):
-        """バックプロパゲーション"""
-        self.visit_count += 1
-        self.total_value += value
-        if self.parent:
-            self.parent.backpropagate(-value)  # 相手の手番では価値が反転する
+        return max(self.children.items(), key=score)
+
+
+def _key(board):
+    return tuple(map(tuple, board))
+
+
+@dataclass(frozen=True)
+class _Position:
+    board: Board
+    color: int
+    black_captures: int
+    white_captures: int
+    passes: int
+
+    def play(self, move):
+        if move is None:
+            return _Position(self.board, -self.color, self.black_captures,
+                             self.white_captures, self.passes + 1)
+        result = play_move(self.board, *move, self.color)
+        if not result.legal:
+            raise RuntimeError("illegal move in search tree")
+        return _Position(
+            result.board, -self.color,
+            self.black_captures + (result.captured if self.color != BLACK else 0),
+            self.white_captures + (result.captured if self.color == BLACK else 0), 0,
+        )
+
+    def outcome(self, komi):
+        black, white = calculate_score_japanese(
+            self.board, komi, self.black_captures, self.white_captures
+        )
+        return self.color * ((black > white) - (black < white))
+
 
 class MCTS:
-    def __init__(self, model, board_size=19, simulations=100, c_puct=1.0):
-        self.model = model
-        self.board_size = board_size
+    """合法手とパスを PUCT で探索し、最多訪問手を選ぶ。"""
+
+    def __init__(self, policy_model, value_model, simulations=64, c_puct=1.5):
+        if type(simulations) is not int or simulations <= 0:
+            raise ValueError("simulations must be a positive integer")
+        if type(c_puct) not in (int, float) or not math.isfinite(c_puct) or c_puct <= 0:
+            raise ValueError("c_puct must be finite and positive")
+        if value_model is None or policy_model.board_size != value_model.board_size:
+            raise ValueError("MCTS requires matching policy and value models")
+        self.policy = policy_model.eval()
+        self.value = value_model.eval()
+        self.device = model_device(self.policy)
+        if model_device(self.value) != self.device:
+            raise ValueError("policy and value must use the same device")
         self.simulations = simulations
         self.c_puct = c_puct
 
-    def run(self, board, current_player, time_limit=15.0):
-        """
-        モンテカルロ木探索（MCTS）を実行
-        - board: 現在の盤面（numpy配列）
-        - current_player: 現在のプレイヤー（1 = 黒, -1 = 白）
-        - time_limit: 探索の制限時間（秒）
-        """
-        root = MCTSNode()
-        start_time = time.time()
+    def _expand(self, node, position, seen, *, evaluate=True):
+        """履歴と探索経路の両方で超劫を除外してから確率を正規化する。"""
+        board, color = position.board, position.color
+        size = len(board)
+        inputs = encode_board(board, color).unsqueeze(0).to(self.device)
+        # MPSの結果を待つ前に両ネットを実行し、CPUで合法手を列挙する。
+        logits = self.policy(inputs)
+        prediction = self.value(inputs) if evaluate else None
+        moves = []
+        for y, row in enumerate(board):
+            for x, stone in enumerate(row):
+                if stone != EMPTY:
+                    continue
+                result = play_move(board, x, y, color)
+                if result.legal and _key(result.board) not in seen:
+                    moves.append((x, y))
+        moves.append(None)
+        indices = [point_to_index(move, size) for move in moves]
+        logits = logits.cpu()
+        if logits.shape != (1, size * size + 1) or not torch.isfinite(logits).all():
+            raise ValueError("invalid policy logits")
+        priors = torch.softmax(logits[0, indices], dim=0).tolist()
+        node.children = {move: _Node(p) for move, p in zip(moves, priors)}
+        if not evaluate:
+            return None
+        if prediction.shape != (1, 1):
+            raise ValueError("invalid value prediction")
+        value = prediction.item()
+        if not -1 <= value <= 1:
+            raise ValueError("invalid value prediction")
+        return value
 
-        while time.time() - start_time < time_limit:
-            node = root
-            simulation_board = board.copy()
-            player = current_player
-
-            # 選択
+    @torch.inference_mode()
+    def get_move(self, board, color, previous_board=None, history=None, *,
+                 komi=6.5, black_captures=0, white_captures=0):
+        """実戦の盤面を変更せず、指定回数の探索後に座標またはパスを返す。"""
+        if len(board) != self.policy.board_size or not math.isfinite(komi):
+            raise ValueError("invalid board size or komi")
+        past = [_key(old) for old in history] if history is not None else []
+        if previous_board is not None and (not past or past[-1] != _key(previous_board)):
+            past.append(_key(previous_board))
+        current = _key(board)
+        passes = 0
+        for old in reversed(past):
+            if old != current:
+                break
+            passes += 1
+            if passes == 2:
+                return None
+        initial = _Position(board, color, black_captures, white_captures, passes)
+        seen = set(past)
+        seen.add(current)
+        root = _Node()
+        self._expand(root, initial, seen, evaluate=False)
+        for _ in range(self.simulations):
+            position, node = initial, root
+            path = [root]
+            branch = seen.copy()
             while node.children:
-                action, node = node.select_child(self.c_puct)
-                simulation_board = self._apply_action(simulation_board, action, player)
-                player = -player
-
-            # 評価
-            action_probs, value = self._evaluate(simulation_board, player)
-            if not node.children:
-                node.expand(action_probs)
-
-            # バックプロパゲーション
-            node.backpropagate(value)
-
-        # 最善手を選択
-        return self._select_action(root)
-
-    def _evaluate(self, board, player):
-        """ニューラルネットワークで盤面を評価"""
-        board_tensor = torch.tensor(board, dtype=torch.float32).unsqueeze(0)
-        policy, value = self.model(board_tensor)
-        policy = F.softmax(policy, dim=-1).detach().cpu().numpy().flatten()
-        value = value.detach().cpu().item() * player  # プレイヤー視点での価値
-        return policy, value
-
-    def _apply_action(self, board, action, player):
-        """指定されたアクションを適用して盤面を更新"""
-        board[action // self.board_size, action % self.board_size] = player
-        return board
-
-    def _select_action(self, root):
-        """訪問回数が最大のアクションを選択"""
-        visit_counts = {action: child.visit_count for action, child in root.children.items()}
-        best_action = max(visit_counts, key=visit_counts.get)
-        return best_action
-    
-class GoModel(nn.Module):
-    """囲碁の盤面評価モデル"""
-    def __init__(self, board_size=19):
-        super(GoModel, self).__init__()
-        self.board_size = board_size
-        # 畳み込み層    
-        self.conv1 = nn.Conv2d(in_channels=1, out_channels=64, kernel_size=3, padding=1)
-        self.conv2 = nn.Conv2d(in_channels=64, out_channels=64, kernel_size=3, padding=1)
-        # 全結合層(Flattenして全結合へ)
-        self.fc_input_dim = 64 * board_size * board_size # Conv2dの出力サイズ
-        self.fc_policy = nn.Linear(self.fc_input_dim, board_size * board_size)
-        self.fc_value = nn.Linear(self.fc_input_dim, 1)
-
-    def forward(self, x):
-        """ポリシー（行動確率）とバリュー（盤面の価値）を出力"""
-        # 入力サイズの確認
-        if len(x.shape) == 3: # (batch_size, board_size, board_size) → (batch_size, 1, board_size, board_size)
-            x = x.unsqueeze(1)
-
-        x = F.relu(self.conv1(x))
-        x = F.relu(self.conv2(x))
-
-        x = x.view(x.size(0), -1)
-        policy = self.fc_policy(x)
-        value = torch.tanh(self.fc_value(x))  # バリューは[-1, 1]に正規化
-        return policy, value
-
+                move, node = node.select(self.c_puct)
+                position = position.play(move)
+                branch.add(_key(position.board))
+                path.append(node)
+            if position.passes == 2:
+                value = position.outcome(komi)
+            else:
+                value = self._expand(node, position, branch)
+            for visited in reversed(path):
+                visited.visits += 1
+                visited.total += value
+                value = -value
+        return max(root.children, key=lambda m: (root.children[m].visits, root.children[m].prior))

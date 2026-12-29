@@ -56,7 +56,7 @@ class PolicyGTPEngineTest(unittest.TestCase):
             value_weight=1.0,
         )
         self.assertIsInstance(engine.ai, PolicyValueAI)
-        self.assertEqual(engine.send_command("name"), "Hebogo PolicyValue AI")
+        self.assertEqual(engine.send_command("name"), "uchugo PolicyValue AI")
         self.assertEqual(engine.genmove("black"), "B3")
         self.assertEqual(engine.get_last_analysis().selected_move, (1, 0))
         self.assertEqual(engine.board[0][1], BLACK)
@@ -116,7 +116,7 @@ class PolicyGTPEngineTest(unittest.TestCase):
         engine = PolicyGTPEngine(board_size=3, model=FixedModel(3, 9))
         output = io.StringIO()
         engine.run(io.StringIO("name\nunknown\nquit\nname\n"), output)
-        self.assertEqual(output.getvalue(), "= Hebogo Policy AI\n\n? command failed\n\n= \n\n")
+        self.assertEqual(output.getvalue(), "= uchugo Policy AI\n\n? command failed\n\n= \n\n")
 
     def test_matches_random_engine_through_gtp(self):
         policy = PolicyGTPEngine(board_size=3, model=FixedModel(3, 0))

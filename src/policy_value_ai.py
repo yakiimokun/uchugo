@@ -4,7 +4,7 @@ import math
 
 import torch
 
-from .board_encoder import encode_board, point_to_index
+from .board_encoder import encode_board, model_device, point_to_index
 from .benson import BensonMoveAssessment, analyze_benson
 from .move_diagnostics import CandidateEvaluation, MoveAnalysis, MoveRisk, TacticalMove
 from .policy_ai import PolicyAI
@@ -166,7 +166,8 @@ class PolicyValueAI:
             return None
 
         with torch.inference_mode():
-            logits = self.policy_ai.model(encode_board(board, color).unsqueeze(0))
+            inputs = encode_board(board, color).unsqueeze(0)
+            logits = self.policy_ai.model(inputs.to(model_device(self.policy_ai.model))).cpu()
         if logits.shape != (1, size * size + 1):
             raise ValueError("policy model returned incorrect logits shape")
         if not torch.isfinite(logits).all().item():
@@ -214,7 +215,7 @@ class PolicyValueAI:
             [encode_board(next_board, -color) for next_board in next_boards]
         )
         with torch.inference_mode():
-            values = self.value_model(value_inputs)
+            values = self.value_model(value_inputs.to(model_device(self.value_model))).cpu()
         if values.shape != (len(candidates), 1):
             raise ValueError("value model returned incorrect values shape")
         if not torch.isfinite(values).all().item() or (values.abs() > 1).any().item():

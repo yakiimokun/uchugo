@@ -39,6 +39,23 @@ class PolicyGUIStartupTest(unittest.TestCase):
         self.assertIs(app_class.call_args.kwargs["ai_engines"][-1], fake_engine)
         fake_engine.close.assert_called_once()
 
+    def test_mcts_and_policy_value_have_separate_boards(self):
+        self.settings.result["black_type"] = "MCTS AI"
+        config = {"policy_model_path": "p.pt", "value_model_path": "v.pt",
+                  "mcts_simulations": 128, "mcts_c_puct": 2.0}
+        with patch.object(main, "Tk", return_value=self.root), \
+             patch.object(main, "SettingsDialog", return_value=self.settings), \
+             patch.object(main, "GoGameApp") as app, \
+             patch.object(main.os.path, "isfile", return_value=True), \
+             patch("src.policy_gtp_engine.PolicyGTPEngine", side_effect=lambda **kw: MagicMock(options=kw)), \
+             patch("builtins.open", mock_open(read_data=json.dumps(config))):
+            main.main()
+        engines = app.call_args.kwargs["ai_engines"]
+        self.assertIsNot(engines[1], engines[-1])
+        self.assertEqual(engines[1].options["simulations"], 128)
+        self.assertEqual(engines[1].options["c_puct"], 2.0)
+        self.assertNotIn("simulations", engines[-1].options)
+
     def test_selects_model_for_board_size(self):
         fake_engine = MagicMock()
         engine_class = MagicMock(return_value=fake_engine)
@@ -173,7 +190,7 @@ class PolicySettingsTest(unittest.TestCase):
             if "player" in call.kwargs["values"]
         ]
         self.assertEqual(len(player_selectors), 2)
-        self.assertTrue(all("PolicyValue AI" in values for values in player_selectors))
+        self.assertTrue(all("PolicyValue AI" in values and "MCTS AI" in values for values in player_selectors))
 
 
 class PolicyGUITurnTest(unittest.TestCase):
